@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type InputHTMLAttributes, useCallback, useEffect, useRef, useState } from "react";
 import bases from "virtual:travel-bases";
 import { formatDateRange } from "../lib/dates";
 import {
@@ -687,26 +687,23 @@ const PlanEditor = ({ plan, syncing, onEdit: edit, readOnly, canUndo, canRedo, o
                 <div className="plan-dates">
                     <label>
                         Start
-                        <input
-                            type="date"
+                        <DateInput
                             value={plan.start}
                             disabled={readOnly}
-                            onChange={(e) => {
+                            onCommit={(start) => {
                                 // The days move with the start; the trip keeps its length.
-                                const start = e.target.value;
                                 onEdit(setDates(plan, start, start ? addDays(start, plan.days.length - 1) : ""));
                             }}
                         />
                     </label>
                     <label>
                         End
-                        <input
-                            type="date"
+                        <DateInput
                             value={endDate(plan)}
                             min={plan.start || undefined}
                             disabled={readOnly || !plan.start}
-                            onChange={(e) => {
-                                const next = setDates(plan, plan.start, e.target.value);
+                            onCommit={(end) => {
+                                const next = setDates(plan, plan.start, end);
                                 const dropped = plan.days.length - next.days.length;
                                 const lost = next.ideas.length - plan.ideas.length;
                                 if (lost && !confirm(`That drops ${count(dropped, "day")}. Its ${count(lost, "place")} go to Places to visit.`)) return;
@@ -991,6 +988,72 @@ const pinnedLine = (b: Booking, when: "morning" | "flight" | "night", date: stri
     return night === 1 ? `Check in · ${count(nights(b), "night")}` : `Night ${night} of ${nights(b)}`;
 };
 
+type DateInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "value" | "onChange"> & {
+    value: string;
+    onCommit: (date: string) => void;
+};
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Keys that change a date input's value by typing, one part at a time. */
+const typingKey = (key: string) => key.length === 1 || key === "Backspace" || key === "Delete" || key === "ArrowUp" || key === "ArrowDown";
+
+/** A whole date with a likely year, or none: not 0202-12-01 on the way to typing 2026. */
+const likelyDate = (date: string) => !date || (ISO_DAY.test(date) && +date.slice(0, 4) >= 1900 && +date.slice(0, 4) <= 2200);
+
+/**
+ * A date input that only hands on a finished date: one picked from the calendar, or a typed one once
+ * Enter is pressed, the field is left, or typing stops for a moment. Typed digit by digit, a year
+ * passes through 0002, 0020 and 0202 on its way to 2026 (and a month through January on its way to
+ * December), and each of those would otherwise move the trip's dates. A date left half-typed, or
+ * with an unlikely year, goes back to what it was.
+ */
+const DateInput = ({ value, onCommit, onBlur, onKeyDown, ...rest }: DateInputProps) => {
+    // What's in the field while it's being typed in; null shows the value.
+    const [draft, setDraft] = useState<string | null>(null);
+    const typing = useRef(false);
+    const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
+    useEffect(() => () => clearTimeout(pause.current), []);
+    // The latest value and onCommit, for a date handed on after a pause.
+    const latest = useRef({ value, onCommit });
+    latest.current = { value, onCommit };
+    const hand = (date: string) => date !== latest.current.value && latest.current.onCommit(date);
+    /** Done with the field: hands on its date if it's a whole one, else puts the value back. */
+    const commit = (input: HTMLInputElement) => {
+        clearTimeout(pause.current);
+        typing.current = false;
+        setDraft(null);
+        if (!input.validity.badInput && likelyDate(input.value)) hand(input.value);
+    };
+    return (
+        <input
+            {...rest}
+            type="date"
+            value={draft ?? value}
+            onKeyDown={(e) => {
+                if (e.key === "Enter") commit(e.currentTarget);
+                else if (typingKey(e.key)) typing.current = true;
+                onKeyDown?.(e);
+            }}
+            onChange={(e) => {
+                // A change with no key behind it came from the calendar: it's a whole date.
+                if (!typing.current) return commit(e.target);
+                const date = e.target.value;
+                setDraft(date);
+                clearTimeout(pause.current);
+                // Still in the field: a whole, likely date is handed on once typing stops.
+                if (date && likelyDate(date)) pause.current = setTimeout(() => hand(date), TYPING_PAUSE);
+            }}
+            onBlur={(e) => {
+                if (typing.current || draft !== null) commit(e.currentTarget);
+                onBlur?.(e);
+            }}
+        />
+    );
+};
+/** How long typing in a date stops before the date counts, in ms. */
+const TYPING_PAUSE = 1200;
+
 interface BookingProps {
     booking: Booking;
     open: boolean;
@@ -1017,7 +1080,7 @@ const BookingCard = ({ booking: b, open, readOnly, onOpen, onChange, onRemove }:
     const day = (field: "start" | "end", label: string, min?: string) => (
         <label>
             {label}
-            <input type="date" value={b[field]} min={min || undefined} onChange={(e) => onChange({ [field]: e.target.value })} />
+            <DateInput value={b[field]} min={min || undefined} onCommit={(v) => onChange({ [field]: v })} />
         </label>
     );
     const time = (field: "time" | "arrive", label: string) => (
