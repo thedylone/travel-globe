@@ -21,6 +21,8 @@
 //                                                  that goes on to the planner (see preview.ts)
 // GET /<code>/picture                           -> the trip's picture, for that page
 // POST /mcp                                     -> the connector for AI agents (see mcp.ts)
+// GET /flight?number=SQ636&date=2026-12-20      -> a flight's airports and times (see flights.ts)
+import { type FlightDeps, type FlightEnv, handleFlight, workerCache } from "./flights";
 import { handleMcp } from "./mcp";
 import { previewPage } from "./preview";
 
@@ -41,7 +43,7 @@ export interface RoomNamespace {
     get(id: unknown): { fetch(request: Request): Promise<Response> };
 }
 
-export interface Env {
+export interface Env extends FlightEnv {
     PLANS: RoomNamespace;
     /** Comma-separated origins allowed to call this from a browser. */
     ALLOWED_ORIGINS: string;
@@ -200,7 +202,7 @@ const sharePage = async (request: Request, env: Env, link: string, token: string
 };
 
 /** The Worker: checks where a request is from and what it's for, and passes it to the plan's room. */
-export const handle = async (request: Request, env: Env): Promise<Response> => {
+export const handle = async (request: Request, env: Env, flights: FlightDeps = { fetch: (...a) => fetch(...a), cache: workerCache() }): Promise<Response> => {
     const path = new URL(request.url).pathname;
     const link = LINK.exec(path);
     if (link && (request.method === "GET" || request.method === "HEAD")) {
@@ -220,6 +222,8 @@ export const handle = async (request: Request, env: Env): Promise<Response> => {
         return handleMcp(request, { ask, view: (token, id) => askView(env, token, id), origin: new URL(request.url).origin });
     }
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+    // Only the planner's pages, so other sites can't spend the free look-ups.
+    if (path === "/flight") return origin ? handleFlight(request, env, corsHeaders(origin), flights) : json({ error: "origin not allowed" }, 403);
 
     const old = OLD_API.exec(path);
     const api = API.exec(path);

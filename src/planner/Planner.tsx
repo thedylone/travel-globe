@@ -34,6 +34,7 @@ import { pictureKey, tripPicture } from "./picture";
 import { emptyHistory, type History, record, redo, undo } from "./history";
 import { Gone, join, readJoin, sendPicture, settle, share, shareLink, sync, SYNC_URL, unshare, viewLink, viewOnly } from "./sync";
 import { shareFontDataUrl } from "../lib/rasterize";
+import { canLookUp, flightNumber, type FlightLeg, fromLeg, legLine, lookUpFlight } from "./flights";
 import { applePlace, googlePlace, googleRoute, MAX_ROUTE, parseCoords } from "./maps";
 
 /** Apple Maps is offered too on iPhones, iPads and Macs. */
@@ -988,6 +989,80 @@ const pinnedLine = (b: Booking, when: "morning" | "flight" | "night", date: stri
     return night === 1 ? `Check in · ${count(nights(b), "night")}` : `Night ${night} of ${nights(b)}`;
 };
 
+/**
+ * Looks the flight up once its number and date are in, and fills in the airports and times. A
+ * flight that's already filled in isn't looked up again until its number or date changes.
+ */
+const FlightFinder = ({ booking: b, onFill }: { booking: Booking; onFill: (patch: Partial<Booking>) => void }) => {
+    const number = flightNumber(b.name);
+    const key = number && b.start ? `${number}/${b.start}` : "";
+    const done = useRef(b.from && b.to && b.time ? key : "");
+    const [state, setState] = useState<{ key: string; looking?: boolean; error?: string; legs?: FlightLeg[]; picked?: FlightLeg }>({ key: "" });
+    const fill = (leg: FlightLeg, legs: FlightLeg[]) => {
+        onFill(fromLeg(leg));
+        setState({ key, legs, picked: leg });
+    };
+    const run = (k: string) => {
+        if (!number || !b.start) return;
+        done.current = k;
+        setState({ key: k, looking: true });
+        lookUpFlight(number, b.start).then((r) => {
+            if (done.current !== k) return; // the number or date changed meanwhile
+            if ("error" in r) return setState({ key: k, error: r.error });
+            // One leg fills itself in; a flight with stops asks which leg.
+            if (r.legs.length === 1) {
+                onFill(fromLeg(r.legs[0]));
+                setState({ key: k, legs: r.legs, picked: r.legs[0] });
+            } else setState({ key: k, legs: r.legs });
+        });
+    };
+    useEffect(() => {
+        if (!key || key === done.current) return;
+        const t = setTimeout(() => run(key), 1000);
+        return () => clearTimeout(t);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [key]);
+
+    if (!key) return <span className="muted plan-flight-status">Type the flight number and date to fill in the rest.</span>;
+    if (state.key !== key) return null;
+    if (state.looking) return <span className="muted plan-flight-status">Looking up {number}…</span>;
+    if (state.error)
+        return (
+            <span className="muted plan-flight-status">
+                {state.error}{" "}
+                <button className="link" onClick={() => run(key)}>
+                    Try again
+                </button>
+            </span>
+        );
+    if (state.legs && !state.picked)
+        return (
+            <div className="plan-flight-status plan-flight-legs">
+                <span className="muted">It stops on the way. Which part are you on?</span>
+                {state.legs.map((leg) => (
+                    <button key={`${leg.from.code}-${leg.to.code}`} className="link" onClick={() => fill(leg, state.legs!)}>
+                        {leg.from.code} → {leg.to.code}, {leg.departTime}
+                    </button>
+                ))}
+            </div>
+        );
+    if (state.picked)
+        return (
+            <span className="muted plan-flight-status">
+                ✓ {legLine(state.picked)}
+                {state.legs && state.legs.length > 1 && (
+                    <>
+                        {" "}
+                        <button className="link" onClick={() => setState({ key, legs: state.legs })}>
+                            Other leg
+                        </button>
+                    </>
+                )}
+            </span>
+        );
+    return null;
+};
+
 type DateInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "value" | "onChange"> & {
     value: string;
     onCommit: (date: string) => void;
@@ -1113,14 +1188,17 @@ const BookingCard = ({ booking: b, open, readOnly, onOpen, onChange, onRemove }:
                         </>
                     ) : (
                         <>
-                            {text("name", "Flight", "e.g. BA 7")}
                             <div className="plan-booking-grid">
-                                {text("from", "From", "e.g. LHR")}
-                                {text("to", "To", "e.g. HND")}
+                                {text("name", "Flight", "e.g. SQ 636")}
                                 {day("start", "Date")}
+                            </div>
+                            {canLookUp() && <FlightFinder booking={b} onFill={(patch) => onChange(patch, `lookup:${b.key}`)} />}
+                            <div className="plan-booking-grid">
+                                {text("from", "From", "e.g. SIN")}
+                                {text("to", "To", "e.g. HND")}
                                 {time("time", "Leaves")}
-                                {day("end", "Lands (if another day)", b.start)}
                                 {time("arrive", "Lands")}
+                                {day("end", "Lands (if another day)", b.start)}
                             </div>
                         </>
                     )}

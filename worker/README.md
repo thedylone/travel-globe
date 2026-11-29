@@ -57,6 +57,7 @@ DELETE /shared                 -> { deleted: true }: the plan and its picture, g
 GET /<code>                    -> the share link's page (below)
 GET /<code>/picture            -> the trip's picture
 POST /mcp                      -> the connector for AI agents (below)
+GET /flight?number=SQ636&date=2026-12-20 -> { flights: [...] }: a flight's airports and times (below)
 ```
 
 The API takes `Authorization: Bearer <code>`. A `PUT` with version 0 makes the plan. Plans shared before codes
@@ -106,6 +107,28 @@ seconds, and merge with what someone changes at the same time. Places it adds wi
 on the map (Photon, as the planner's search does), near the place before them; it's told what was found, to fix
 if it's the wrong one. Trips can't be deleted through it. The trip's link-preview picture is drawn by a phone,
 so it catches up with the assistant's changes the next time a phone has the trip open.
+
+## Looking up flights
+
+In the planner, typing a flight's number and date into **Flights & hotels** fills in where it leaves from and
+lands, and when. The Worker asks [AeroDataBox](https://aerodatabox.com) through RapidAPI, so the key stays on
+the Worker and the site never sees it. Only pages from `ALLOWED_ORIGINS` can use it.
+
+RapidAPI's free **Basic** plan has 400 units a month (a look-up costs 2, so about 200 flights), at most one a
+second, and has schedules up to a year ahead. Each answer is cached for a day (a flight that isn't found, for
+six hours), so the same flight asked again, on any phone, is free. When there's no key, the free look-ups run
+out, or it doesn't answer, the planner says so and the flight can be typed in by hand.
+
+To turn it on:
+
+1. Sign up at [rapid.aerodatabox.com](https://rapid.aerodatabox.com), subscribe to the free **Basic** plan, and
+   copy your `X-RapidAPI-Key`.
+2. From `worker/`, save it on the Worker (it asks for the key) and deploy:
+
+   ```sh
+   npx wrangler@4 secret put FLIGHTS_KEY
+   npx wrangler@4 deploy
+   ```
 
 ## Deleting shared plans
 

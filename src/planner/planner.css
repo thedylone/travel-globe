@@ -835,6 +835,31 @@ button.icon {
     color: var(--text-muted);
 }
 
+/* What the flight look-up found (or didn't), between the flight number and the rest. */
+.plan-flight-status {
+    font-size: 13px;
+    line-height: 1.4;
+}
+
+.plan-flight-status button.link {
+    display: inline;
+    min-height: 0;
+    padding: 0;
+    font-size: inherit;
+    line-height: inherit;
+}
+
+.plan-flight-legs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 12px;
+}
+
+.plan-flight-legs .muted {
+    flex-basis: 100%;
+}
+
 .plan-booking-hint {
     margin-right: auto;
     font-size: 13px;
