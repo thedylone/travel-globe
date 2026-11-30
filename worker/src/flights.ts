@@ -3,7 +3,8 @@
 // 200 look-ups), with the key kept here as the FLIGHTS_KEY secret so the site never sees it. Answers
 // are cached, so the same flight asked again (or by the other phone) costs nothing.
 //
-// GET /flight?number=SQ636&date=2026-12-20  -> { flights: [FlightLeg, …] }  (one per leg, usually one)
+// GET /flight?number=SQ636&date=2026-12-20  -> { flights: [FlightLeg, …], estimatedFrom? }  (one per leg, usually one)
+//   estimatedFrom: too far ahead to have a schedule yet, so it's that day's flight moved to this one
 //   400 bad number or date · 404 no such flight that day · 501 no key set · 502/504 the look-up failed
 
 /** One leg of a flight, at the airports' own times. */
@@ -43,6 +44,8 @@ export interface FlightCache {
 export interface FlightDeps {
     fetch: typeof fetch;
     cache?: FlightCache;
+    /** Today, in tests. */
+    now?: () => number;
 }
 
 const HOST = "aerodatabox.p.rapidapi.com";
@@ -116,49 +119,88 @@ export const workerCache = (): FlightCache | undefined => {
     };
 };
 
-/** GET /flight: looks the flight up, from the cache if it's been asked before. */
-export const handleFlight = async (request: Request, env: FlightEnv, cors: Record<string, string>, deps: FlightDeps): Promise<Response> => {
-    if (request.method !== "GET") return reply({ error: "method not allowed" }, 405, cors);
-    const url = new URL(request.url);
-    const number = flightNumber(url.searchParams.get("number") ?? "");
-    const date = url.searchParams.get("date") ?? "";
-    if (!number || !DATE.test(date)) return reply({ error: "give a flight number and a date" }, 400, cors);
-    if (!env.FLIGHTS_KEY) return reply({ error: "flight look-up isn't set up" }, 501, cors);
+/** Shifts a "YYYY-MM-DD" by whole days. */
+const addDays = (date: string, days: number) => new Date(Date.parse(date + "T00:00:00Z") + days * 86400000).toISOString().slice(0, 10);
 
+/** AeroDataBox has schedules about five months ahead (seen: 144 days yes, 167 no); past this, a miss may only mean "not loaded yet". */
+const LOADED_FOR = 140;
+/** How many earlier weeks to try for such a flight, each costing a look-up (once, as they're cached). */
+const WEEKS_BACK = 3;
+
+/** The same flight on another day, moved to `date`: the times stay, the days shift with it. */
+const moveTo = (legs: FlightLeg[], from: string, date: string): FlightLeg[] => {
+    const shift = Math.round((Date.parse(date) - Date.parse(from)) / 86400000);
+    return legs.map((l) => ({ ...l, departDate: addDays(l.departDate, shift), arriveDate: addDays(l.arriveDate, shift) }));
+};
+
+type Found = { legs: FlightLeg[] } | { error: Response };
+
+/** One look-up of a flight on a day, from the cache when it's been asked before (cache answers keep their status). */
+const lookUp = async (number: string, date: string, env: FlightEnv, cors: Record<string, string>, deps: FlightDeps): Promise<Found> => {
     // Cached by flight and day only, whoever asks.
     const key = `https://flight-cache.internal/${number}/${date}`;
     const cached = await deps.cache?.match(key).catch(() => undefined);
     if (cached) {
-        const res = new Response(cached.body, cached);
-        for (const [k, v] of Object.entries(cors)) res.headers.set(k, v);
-        return res;
+        const body = (await cached.json().catch(() => ({}))) as { flights?: FlightLeg[] };
+        return { legs: body.flights ?? [] };
     }
 
     let res: Response;
     try {
         res = await deps.fetch(`https://${HOST}/flights/number/${number}/${date}?withAircraftImage=false&withLocation=false&dateLocalRole=Departure`, {
-            headers: { "X-RapidAPI-Key": env.FLIGHTS_KEY, "X-RapidAPI-Host": HOST },
+            headers: { "X-RapidAPI-Key": env.FLIGHTS_KEY!, "X-RapidAPI-Host": HOST },
             signal: AbortSignal.timeout(TIMEOUT_MS),
         });
     } catch {
-        return reply({ error: "the flight look-up didn't answer" }, 504, cors);
+        return { error: reply({ error: "the flight look-up didn't answer" }, 504, cors) };
     }
-    if (res.status === 429) return reply({ error: "the flight look-up is out of free searches for now" }, 429, cors);
+    if (res.status === 429) return { error: reply({ error: "the flight look-up is out of free searches for now" }, 429, cors) };
     // AeroDataBox answers 204 (or 404) for a flight it doesn't know on that day.
     let legs: FlightLeg[] = [];
     if (res.ok && res.status !== 204) {
         try {
             legs = readFlights(await res.json());
         } catch {
-            return reply({ error: "the flight look-up sent something odd" }, 502, cors);
+            return { error: reply({ error: "the flight look-up sent something odd" }, 502, cors) };
         }
     } else if (res.status !== 204 && res.status !== 404) {
-        return reply({ error: `the flight look-up said ${res.status}` }, 502, cors);
+        return { error: reply({ error: `the flight look-up said ${res.status}` }, 502, cors) };
     }
 
     const found = legs.length > 0;
     const body = found ? { flights: legs } : { error: "no such flight that day" };
-    const maxAge = found ? FOUND_FOR : MISSING_FOR;
-    await deps.cache?.put(key, reply(body, found ? 200 : 404, {}, maxAge)).catch(() => undefined);
-    return reply(body, found ? 200 : 404, cors);
+    await deps.cache?.put(key, reply(body, found ? 200 : 404, {}, found ? FOUND_FOR : MISSING_FOR)).catch(() => undefined);
+    return { legs };
+};
+
+/**
+ * GET /flight: looks the flight up, from the cache if it's been asked before. A flight further ahead
+ * than AeroDataBox has schedules for is filled in from the same weekday's flight on the latest week
+ * it has, answered with `estimatedFrom` (that day), as airlines mostly fly the same times each week.
+ */
+export const handleFlight = async (request: Request, env: FlightEnv, cors: Record<string, string>, deps: FlightDeps): Promise<Response> => {
+    if (request.method !== "GET") return reply({ error: "method not allowed" }, 405, cors);
+    const url = new URL(request.url);
+    const number = flightNumber(url.searchParams.get("number") ?? "");
+    const date = url.searchParams.get("date") ?? "";
+    if (!number || !DATE.test(date) || Number.isNaN(Date.parse(date))) return reply({ error: "give a flight number and a date" }, 400, cors);
+    if (!env.FLIGHTS_KEY) return reply({ error: "flight look-up isn't set up" }, 501, cors);
+
+    const first = await lookUp(number, date, env, cors, deps);
+    if ("error" in first) return first.error;
+    if (first.legs.length) return reply({ flights: first.legs }, 200, cors);
+
+    // Past the schedules it has: the same weekday, on the latest weeks that should be loaded.
+    const today = new Date(deps.now?.() ?? Date.now()).toISOString().slice(0, 10);
+    const ahead = Math.round((Date.parse(date) - Date.parse(today)) / 86400000);
+    if (ahead > LOADED_FOR) {
+        const weeks = Math.ceil((ahead - LOADED_FOR) / 7);
+        for (let w = weeks; w < weeks + WEEKS_BACK; w++) {
+            const day = addDays(date, -7 * w);
+            const tried = await lookUp(number, day, env, cors, deps);
+            if ("error" in tried) break;
+            if (tried.legs.length) return reply({ flights: moveTo(tried.legs, day, date), estimatedFrom: day }, 200, cors);
+        }
+    }
+    return reply({ error: "no such flight that day" }, 404, cors);
 };
