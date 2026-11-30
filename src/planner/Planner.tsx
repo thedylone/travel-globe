@@ -997,10 +997,10 @@ const FlightFinder = ({ booking: b, onFill }: { booking: Booking; onFill: (patch
     const number = flightNumber(b.name);
     const key = number && b.start ? `${number}/${b.start}` : "";
     const done = useRef(b.from && b.to && b.time ? key : "");
-    const [state, setState] = useState<{ key: string; looking?: boolean; error?: string; legs?: FlightLeg[]; picked?: FlightLeg }>({ key: "" });
+    const [state, setState] = useState<{ key: string; looking?: boolean; error?: string; legs?: FlightLeg[]; picked?: FlightLeg; estimatedFrom?: string }>({ key: "" });
     const fill = (leg: FlightLeg, legs: FlightLeg[]) => {
         onFill(fromLeg(leg));
-        setState({ key, legs, picked: leg });
+        setState((s) => ({ key, legs, picked: leg, estimatedFrom: s.estimatedFrom }));
     };
     const run = (k: string) => {
         if (!number || !b.start) return;
@@ -1010,10 +1010,11 @@ const FlightFinder = ({ booking: b, onFill }: { booking: Booking; onFill: (patch
             if (done.current !== k) return; // the number or date changed meanwhile
             if ("error" in r) return setState({ key: k, error: r.error });
             // One leg fills itself in; a flight with stops asks which leg.
+            const { estimatedFrom } = r;
             if (r.legs.length === 1) {
                 onFill(fromLeg(r.legs[0]));
-                setState({ key: k, legs: r.legs, picked: r.legs[0] });
-            } else setState({ key: k, legs: r.legs });
+                setState({ key: k, legs: r.legs, picked: r.legs[0], estimatedFrom });
+            } else setState({ key: k, legs: r.legs, estimatedFrom });
         });
     };
     useEffect(() => {
@@ -1053,9 +1054,15 @@ const FlightFinder = ({ booking: b, onFill }: { booking: Booking; onFill: (patch
                 {state.legs && state.legs.length > 1 && (
                     <>
                         {" "}
-                        <button className="link" onClick={() => setState({ key, legs: state.legs })}>
+                        <button className="link" onClick={() => setState({ key, legs: state.legs, estimatedFrom: state.estimatedFrom })}>
                             Other leg
                         </button>
+                    </>
+                )}
+                {state.estimatedFrom && (
+                    <>
+                        {" "}
+                        · Times from {dayLabel(state.estimatedFrom)}'s flight, as {dayLabel(b.start)}'s isn't in the schedules yet. Check them nearer the time.
                     </>
                 )}
             </span>

@@ -16,7 +16,8 @@ export interface FlightLeg {
     arriveTerminal?: string;
 }
 
-export type Lookup = { legs: FlightLeg[] } | { error: string };
+/** `estimatedFrom`: too far ahead for a schedule yet, so these are that day's times, moved to this day. */
+export type Lookup = { legs: FlightLeg[]; estimatedFrom?: string } | { error: string };
 
 /** Whether flights can be looked up: only with a sync server. */
 export const canLookUp = () => !!SYNC_URL;
@@ -43,8 +44,8 @@ export const lookUpFlight = (number: string, date: string, server = SYNC_URL): P
             try {
                 const res = await fetch(`${server}/flight?number=${encodeURIComponent(number)}&date=${encodeURIComponent(date)}`, { signal: AbortSignal.timeout(12000) });
                 if (res.ok) {
-                    const { flights } = (await res.json()) as { flights?: FlightLeg[] };
-                    if (flights?.length) return { legs: flights };
+                    const { flights, estimatedFrom } = (await res.json()) as { flights?: FlightLeg[]; estimatedFrom?: string };
+                    if (flights?.length) return estimatedFrom ? { legs: flights, estimatedFrom } : { legs: flights };
                 }
                 return { error: MESSAGES[res.status] ?? MESSAGES[res.ok ? 404 : 0] ?? "The flight look-up isn't answering. Fill it in below." };
             } catch {

@@ -73,6 +73,44 @@ describe("flight look-up", () => {
         expect((await handleFlight(ask("number=SQ636&date=2026-12-20"), env, {}, answer(new Response("not json")))).status).toBe(502);
     });
 
+    it("fills in a flight too far ahead from the same weekday's latest one", async () => {
+        const asked: string[] = [];
+        const fetch = (async (url: string) => {
+            const day = /\/(\d{4}-\d{2}-\d{2})\?/.exec(url)![1];
+            asked.push(day);
+            // Schedules only up to 18 Apr.
+            if (day > "2027-04-18") return new Response(null, { status: 204 });
+            return new Response(JSON.stringify([leg("HND", "SIN", `${day} 23:30+09:00`, `${day.slice(0, 8)}${String(+day.slice(8) + 1).padStart(2, "0")} 06:10+08:00`)]));
+        }) as typeof globalThis.fetch;
+        const cache = memoryCache();
+        const now = () => Date.parse("2026-11-30T13:00:00Z");
+        const res = await handleFlight(ask("number=SQ635&date=2027-05-23"), { FLIGHTS_KEY: "k" }, {}, { fetch, cache, now });
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as { flights: { departDate: string; arriveDate: string; departTime: string }[]; estimatedFrom: string };
+        // 23 May is 174 days ahead: tries 18 Apr (5 weeks back, within 140 days) first.
+        expect(asked).toEqual(["2027-05-23", "2027-04-18"]);
+        expect(body.estimatedFrom).toBe("2027-04-18");
+        expect(body.flights[0]).toMatchObject({ departDate: "2027-05-23", arriveDate: "2027-05-24", departTime: "23:30" });
+
+        // Asked again: all from the cache.
+        await handleFlight(ask("number=SQ635&date=2027-05-23"), { FLIGHTS_KEY: "k" }, {}, { fetch, cache, now });
+        expect(asked).toHaveLength(2);
+    });
+
+    it("doesn't look further back for a flight within the schedules, and stops after a few weeks", async () => {
+        const asked: string[] = [];
+        const fetch = (async (url: string) => {
+            asked.push(/\/(\d{4}-\d{2}-\d{2})\?/.exec(url)![1]);
+            return new Response(null, { status: 204 });
+        }) as typeof globalThis.fetch;
+        const now = () => Date.parse("2026-11-30T13:00:00Z");
+        expect((await handleFlight(ask("number=SQ635&date=2027-01-10"), { FLIGHTS_KEY: "k" }, {}, { fetch, now })).status).toBe(404);
+        expect(asked).toEqual(["2027-01-10"]);
+        asked.length = 0;
+        expect((await handleFlight(ask("number=SQ635&date=2027-05-23"), { FLIGHTS_KEY: "k" }, {}, { fetch, now })).status).toBe(404);
+        expect(asked).toEqual(["2027-05-23", "2027-04-18", "2027-04-11", "2027-04-04"]);
+    });
+
     it("is only for the planner's own pages", async () => {
         const server = fakeServer();
         expect((await server(new Request("https://sync.example.com/flight?number=SQ636&date=2026-12-20"))).status).toBe(403);
