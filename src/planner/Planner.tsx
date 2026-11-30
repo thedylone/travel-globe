@@ -1062,7 +1062,7 @@ const FlightFinder = ({ booking: b, onFill }: { booking: Booking; onFill: (patch
                 {state.estimatedFrom && (
                     <>
                         {" "}
-                        · Times from {dayLabel(state.estimatedFrom)}'s flight, as {dayLabel(b.start)}'s isn't scheduled yet. Check them nearer the time.
+                        · Times from {dayLabel(state.estimatedFrom)}'s flight, as {dayLabel(b.start)}'s isn't in the schedules yet. Check them nearer the time.
                     </>
                 )}
             </span>

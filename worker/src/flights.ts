@@ -122,7 +122,11 @@ export const workerCache = (): FlightCache | undefined => {
 /** Shifts a "YYYY-MM-DD" by whole days. */
 const addDays = (date: string, days: number) => new Date(Date.parse(date + "T00:00:00Z") + days * 86400000).toISOString().slice(0, 10);
 
-/** AeroDataBox has schedules about five months ahead (seen: 144 days yes, 167 no); past this, a miss may only mean "not loaded yet". */
+/**
+ * Far ahead, AeroDataBox's schedules have gaps: on 2026-11-30 it had SQ 636 for May 2027 but SQ 635 only up
+ * to late April. Up to this many days ahead its schedules are fairly complete, so a miss there is a typo or
+ * a day the flight doesn't fly; past it, a miss may only mean the airline's times aren't in yet.
+ */
 const LOADED_FOR = 140;
 /** How many earlier weeks to try for such a flight, each costing a look-up (once, as they're cached). */
 const WEEKS_BACK = 3;
@@ -174,8 +178,8 @@ const lookUp = async (number: string, date: string, env: FlightEnv, cors: Record
 };
 
 /**
- * GET /flight: looks the flight up, from the cache if it's been asked before. A flight further ahead
- * than AeroDataBox has schedules for is filled in from the same weekday's flight on the latest week
+ * GET /flight: looks the flight up, from the cache if it's been asked before. A far-off flight
+ * AeroDataBox doesn't have yet is filled in from the same weekday's flight on the latest week
  * it has, answered with `estimatedFrom` (that day), as airlines mostly fly the same times each week.
  */
 export const handleFlight = async (request: Request, env: FlightEnv, cors: Record<string, string>, deps: FlightDeps): Promise<Response> => {
@@ -190,7 +194,7 @@ export const handleFlight = async (request: Request, env: FlightEnv, cors: Recor
     if ("error" in first) return first.error;
     if (first.legs.length) return reply({ flights: first.legs }, 200, cors);
 
-    // Past the schedules it has: the same weekday, on the latest weeks that should be loaded.
+    // Too far ahead to trust a miss: the same weekday, on the latest weeks that should be loaded.
     const today = new Date(deps.now?.() ?? Date.now()).toISOString().slice(0, 10);
     const ahead = Math.round((Date.parse(date) - Date.parse(today)) / 86400000);
     if (ahead > LOADED_FOR) {

@@ -116,8 +116,9 @@ the Worker and the site never sees it. Only pages from `ALLOWED_ORIGINS` can use
 
 RapidAPI's free **Basic** plan has 400 units a month (a look-up costs 2, so about 200 flights), at most one a
 second, and has schedules up to a year ahead. Each answer is cached for a day (a flight that isn't found, for
-six hours), so the same flight asked again, on any phone, is free. AeroDataBox only has schedules about five months
-ahead, so a flight further off than that is filled in from the same weekday's flight on the latest week it has
+six hours), so the same flight asked again, on any phone, is free. Far ahead, AeroDataBox's schedules have gaps (in
+November 2026 it had SQ 636 for May 2027 but SQ 635 only to late April), so a flight more than about four months
+off that it doesn't have is filled in from the same weekday's flight on the latest week it has
 (trying up to three weeks, a look-up each, once), and the planner says whose times they are. When there's no key, the free look-ups run
 out, or it doesn't answer, the planner says so and the flight can be typed in by hand.
 
