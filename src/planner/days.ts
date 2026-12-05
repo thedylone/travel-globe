@@ -96,11 +96,35 @@ export const bookingsOn = (p: Pick<Plan, "start" | "bookings">, i: number) => {
     };
 };
 
+/** In a `grown` set: the trip had no dates until a booking gave it its start. */
+export const GREW_START = "start";
+
 /**
  * The trip's days grown to cover every booking's dates: days are added at the start (so the days
  * already planned keep their dates) or the end. A trip without dates starts on the first booking.
+ *
+ * `grown` holds the keys of days added this way earlier (and GREW_START when a booking set the
+ * start): those still empty at either end are taken off again first, so a booking moved from one
+ * date to another (or through dates on the way, as a calendar picker can) leaves the trip as long
+ * as its dates now need, not as long as every date it passed through.
  */
-export const coverBookings = (p: Plan): Plan => {
+export const coverBookings = (p: Plan, grown: ReadonlySet<string> = new Set()): Plan => {
+    const spare = (d: PlanDay) => grown.has(d.key) && !d.places.length;
+    let [from, to] = [0, p.days.length];
+    while (to - from > 1 && spare(p.days[from])) from++;
+    while (to - from > 1 && spare(p.days[to - 1])) to--;
+    const empty = p.days.every((d) => !d.places.length);
+    const trimmed: Plan =
+        from || to < p.days.length || (grown.has(GREW_START) && empty)
+            ? { ...p, start: grown.has(GREW_START) && empty ? "" : ISO.test(p.start) ? addDays(p.start, from) : p.start, days: p.days.slice(from, to) }
+            : p;
+    const covered = cover(trimmed);
+    // Nothing moved after all: the same plan, so no change is saved.
+    const same = covered.start === p.start && covered.days.length === p.days.length && covered.days.every((d, i) => d === p.days[i]);
+    return same ? p : covered;
+};
+
+const cover = (p: Plan): Plan => {
     const dates = (p.bookings ?? []).flatMap((b) => [b.start, b.end]).filter((d) => ISO.test(d)).sort();
     if (!dates.length) return p;
     const [first, last] = [dates[0], dates[dates.length - 1]];

@@ -6,6 +6,7 @@ import {
     addDays,
     bookingsOn,
     coverBookings,
+    GREW_START,
     newBooking,
     emptyPlan,
     endDate,
@@ -156,5 +157,36 @@ describe("trip planner", () => {
         expect(early.start).toBe("2026-12-18");
         expect(early.days.slice(2)).toEqual(p.days);
         expect(coverBookings(plan({ start: "", bookings: [hotel] })).start).toBe("2026-12-21");
+    });
+
+    it("takes the days a booking added off again when it moves, but not ones with places", () => {
+        const grown = new Set<string>();
+        const at = (p: Plan, start: string, end: string) => {
+            const next = coverBookings({ ...p, bookings: [{ ...p.bookings![0], start, end }] }, grown);
+            const had = new Set(p.days.map((d) => d.key));
+            next.days.filter((d) => !had.has(d.key)).forEach((d) => grown.add(d.key));
+            if (!p.start && next.start) grown.add(GREW_START);
+            return next;
+        };
+        let p = plan({ bookings: [newBooking("hotel", { start: "2026-12-20", end: "2026-12-21" })] });
+        const own = p.days;
+        // A calendar picker walking the check-out through the months to March, then back.
+        for (const end of ["2027-01-21", "2027-02-21", "2027-03-21", "2027-02-21", "2026-12-23"]) p = at(p, "2026-12-20", end);
+        expect([p.start, p.days.length]).toEqual(["2026-12-20", 4]);
+        expect(p.days.slice(0, 3)).toEqual(own);
+        // And back in time: the days added before the start go again too.
+        p = at(p, "2026-10-01", "2026-10-02");
+        p = at(p, "2026-12-21", "2026-12-23");
+        expect([p.start, p.days.length]).toEqual(["2026-12-20", 4]);
+        // A day with a place on it stays.
+        p = at(p, "2026-12-21", "2026-12-26");
+        p = { ...p, days: p.days.map((d, i) => (i === 5 ? { ...d, places: [newPlace({ place: "Kyoto" })] } : d)) };
+        p = at(p, "2026-12-21", "2026-12-22");
+        expect(p.days).toHaveLength(6);
+        // A trip that got its start from the booking follows the booking.
+        grown.clear();
+        let q = at(plan({ start: "", days: [newDay()], bookings: [newBooking("hotel")] }), "2027-03-01", "2027-03-03");
+        q = at(q, "2027-06-01", "2027-06-03");
+        expect([q.start, q.days.length]).toEqual(["2027-06-01", 3]);
     });
 });
