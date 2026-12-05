@@ -89,7 +89,7 @@ export interface Shared {
     picture?: string;
 }
 
-export { addDays, bookingsOn, coverBookings, dayDate, daysBetween, emptyPlan, endDate, newBooking, newDay, newPlace, setDates } from "./days";
+export { addDays, bookingsOn, coverBookings, GREW_START, dayDate, daysBetween, emptyPlan, endDate, newBooking, newDay, newPlace, setDates } from "./days";
 import { dayDate, daysBetween, emptyPlan, ISO, newDay, newPlace } from "./days";
 
 /** Every place on a day, with where it is in the plan. */

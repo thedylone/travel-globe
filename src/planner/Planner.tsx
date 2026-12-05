@@ -6,6 +6,7 @@ import {
     type Booking,
     bookingsOn,
     coverBookings,
+    GREW_START,
     dayColor,
     dayDate,
     daysBetween,
@@ -541,7 +542,17 @@ const PlanEditor = ({ plan, syncing, onEdit: edit, readOnly, canUndo, canRedo, o
     // ---- Flights and hotels ----
     const bookings = plan.bookings ?? [];
     /** The plan with its bookings changed; the trip's days grow to cover their dates. */
-    const editBookings = (change: (bs: Booking[]) => Booking[], group?: string) => onEdit(coverBookings({ ...plan, bookings: change(bookings) }), group);
+    // The days bookings added to the trip while it's open here, which go again while still empty
+    // once no booking needs them (GREW_START too, when a booking gave the trip its start).
+    const grown = useRef(new Set<string>());
+    const editBookings = (change: (bs: Booking[]) => Booking[], group?: string) => {
+        const next = coverBookings({ ...plan, bookings: change(bookings) }, grown.current);
+        const had = new Set(plan.days.map((d) => d.key));
+        for (const d of next.days) if (!had.has(d.key)) grown.current.add(d.key);
+        if (!plan.start && next.start) grown.current.add(GREW_START);
+        if (!next.start) grown.current.delete(GREW_START);
+        onEdit(next, group);
+    };
     const addBooking = (b: Booking) => {
         editBookings((bs) => [...bs, b]);
         setActive(b.key);
@@ -692,7 +703,9 @@ const PlanEditor = ({ plan, syncing, onEdit: edit, readOnly, canUndo, canRedo, o
                             value={plan.start}
                             disabled={readOnly}
                             onCommit={(start) => {
-                                // The days move with the start; the trip keeps its length.
+                                // The days move with the start; the trip keeps its length. Dates set
+                                // here are the person's own: bookings don't take days off them.
+                                grown.current.clear();
                                 onEdit(setDates(plan, start, start ? addDays(start, plan.days.length - 1) : ""));
                             }}
                         />
@@ -708,6 +721,7 @@ const PlanEditor = ({ plan, syncing, onEdit: edit, readOnly, canUndo, canRedo, o
                                 const dropped = plan.days.length - next.days.length;
                                 const lost = next.ideas.length - plan.ideas.length;
                                 if (lost && !confirm(`That drops ${count(dropped, "day")}. Its ${count(lost, "place")} go to Places to visit.`)) return;
+                                grown.current.clear();
                                 onEdit(next);
                             }}
                         />
